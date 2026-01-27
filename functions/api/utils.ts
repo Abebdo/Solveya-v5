@@ -1,5 +1,6 @@
 
-import { Ai } from '@cloudflare/ai';
+// Removed @cloudflare/ai import to rely on native worker binding and avoid dependency issues
+// import { Ai } from '@cloudflare/ai';
 
 export interface Env {
   AI: any;
@@ -33,7 +34,7 @@ export function createError(message: string, status = 400) {
 }
 
 /**
- * Run inference using Cloudflare Workers AI
+ * Run inference using Cloudflare Workers AI (Native Binding)
  */
 export async function runLLM(env: Env, systemPrompt: string, userPrompt: string) {
   if (!env.AI) {
@@ -42,8 +43,9 @@ export async function runLLM(env: Env, systemPrompt: string, userPrompt: string)
   }
   
   try {
-    const ai = new Ai(env.AI);
-    const response = await ai.run('@cf/meta/llama-3.1-8b-instruct', {
+    // Using native env.AI.run directly instead of the class wrapper
+    // This resolves dependency issues with 'mustache' and uses the latest binding format
+    const response = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt }
@@ -52,7 +54,11 @@ export async function runLLM(env: Env, systemPrompt: string, userPrompt: string)
       max_tokens: 1024,
       temperature: 0.3 // Low temperature for analytical consistency
     });
-    return (response as any).response;
+
+    // The native binding returns the result directly or in a 'response' property depending on the model/binding version.
+    // Usually for text generation it returns { response: string } or similar.
+    // We handle both cases to be safe.
+    return (response as any).response || response;
   } catch (error) {
     console.error("AI Inference Error:", error);
     return null;
