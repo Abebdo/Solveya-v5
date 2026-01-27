@@ -18,6 +18,14 @@ export default defineConfig(({ mode }) => {
         alias: {
           '@': path.resolve(__dirname, './src'),
         }
+      },
+      optimizeDeps: {
+        exclude: ["mustache"]
+      },
+      build: {
+        rollupOptions: {
+          external: ["mustache"]
+        }
       }
     };
 });
