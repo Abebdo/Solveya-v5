@@ -9,7 +9,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@cloudflare/ai": "^1.2.2",
     "@google/genai": "^1.38.0",
     "itty-router": "^5.0.22",
     "lucide-react": "^0.563.0",
