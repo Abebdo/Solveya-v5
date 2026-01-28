@@ -21,9 +21,12 @@ export const Analyzer: React.FC<AnalyzerProps> = ({ onResult }) => {
   const [loading, setLoading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const manualMode = useRef(false);
 
   // Auto-detection Logic
   useEffect(() => {
+    if (manualMode.current) return;
+
     if (file) {
         setMode('file');
         return;
@@ -35,15 +38,18 @@ export const Analyzer: React.FC<AnalyzerProps> = ({ onResult }) => {
     } else if (trimmed.length > 0 && !trimmed.includes(' ') && trimmed.includes('.')) {
         // Simple heuristic for domains or files, usually URLs/Domains
         setMode('url');
-    } else if (trimmed.length < 50 && trimmed.length > 2 && !trimmed.includes(' ') && /^[a-zA-Z0-9]+$/.test(trimmed)) {
-        // Potential company/entity name if short and single word?
-        // For now, default to message, but maybe 'company' if explicitly selected.
-        // Let's stick to safe defaults.
-        setMode('message');
     } else {
         setMode('message');
     }
   }, [input, file]);
+
+  const handleManualModeChange = (newMode: AnalysisMode) => {
+      manualMode.current = true;
+      setMode(newMode);
+      if (newMode !== 'file') {
+          setFile(null);
+      }
+  };
 
   const handleDrag = (e: React.DragEvent) => {
     e.preventDefault();
@@ -68,15 +74,15 @@ export const Analyzer: React.FC<AnalyzerProps> = ({ onResult }) => {
     setLoading(true);
     try {
         const headers = await getSecurityHeaders();
-        let endpoint = `${API_BASE}/api/analyze/message`;
+        let endpoint = `${API_BASE}/api/analyze-message`;
         let body: any = {};
 
         if (mode === 'url') {
-            endpoint = `${API_BASE}/api/analyze/url`;
+            endpoint = `${API_BASE}/api/analyze-url`;
             body = { url: input };
         } else if (mode === 'file') {
             if (!file) throw new Error("No file selected");
-            endpoint = `${API_BASE}/api/analyze/file`;
+            endpoint = `${API_BASE}/api/analyze-file`;
             const formData = new FormData();
             formData.append('file', file);
             const res = await fetch(endpoint, { method: 'POST', headers: { ...headers }, body: formData });
@@ -85,7 +91,7 @@ export const Analyzer: React.FC<AnalyzerProps> = ({ onResult }) => {
             setLoading(false);
             return;
         } else if (mode === 'company') {
-            endpoint = `${API_BASE}/api/intel/company`;
+            endpoint = `${API_BASE}/api/analyze-company`;
             body = { name: input, domain: input.includes('.') ? input : '' };
         } else {
             body = { text: input };
@@ -115,6 +121,8 @@ export const Analyzer: React.FC<AnalyzerProps> = ({ onResult }) => {
   const getPlaceholder = () => {
     if (dragActive) return "Drop file to analyze...";
     if (file) return `Selected: ${file.name}`;
+    if (mode === 'company') return "Enter company name or domain...";
+    if (mode === 'url') return "Paste a URL to scan...";
     return "Paste a message, URL, or drag a file to scan...";
   };
 
@@ -127,10 +135,28 @@ export const Analyzer: React.FC<AnalyzerProps> = ({ onResult }) => {
         {/* Input Area */}
         <div className="relative p-6">
 
-            {/* Mode Indicator */}
-            <div className="absolute top-6 left-6 flex items-center gap-2 px-3 py-1.5 bg-slate-50 rounded-lg text-xs font-bold uppercase tracking-wider text-slate-500 border border-slate-100 select-none">
-                {getModeIcon()}
-                <span>{mode === 'file' ? 'File Analysis' : mode === 'url' ? 'URL Scanner' : 'Neural Analysis'}</span>
+            {/* Mode Switcher */}
+            <div className="absolute top-6 left-6 flex items-center gap-4">
+                 <div className="flex bg-slate-100/80 p-1 rounded-lg">
+                    {(['message', 'url', 'file', 'company'] as AnalysisMode[]).map((m) => (
+                        <button
+                            key={m}
+                            onClick={() => handleManualModeChange(m)}
+                            className={`p-2 rounded-md transition-all ${mode === m ? 'bg-white shadow-sm text-brand' : 'text-slate-400 hover:text-slate-600'}`}
+                            title={m.charAt(0).toUpperCase() + m.slice(1)}
+                        >
+                            {m === 'message' && <MessageSquare className="w-4 h-4" />}
+                            {m === 'url' && <LinkIcon className="w-4 h-4" />}
+                            {m === 'file' && <File className="w-4 h-4" />}
+                            {m === 'company' && <Building2 className="w-4 h-4" />}
+                        </button>
+                    ))}
+                 </div>
+
+                 <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 bg-slate-50 rounded-lg text-xs font-bold uppercase tracking-wider text-slate-500 border border-slate-100 select-none">
+                    {getModeIcon()}
+                    <span>{mode === 'file' ? 'File Analysis' : mode === 'url' ? 'URL Scanner' : mode === 'company' ? 'Company Intel' : 'Neural Analysis'}</span>
+                 </div>
             </div>
 
             {/* Clear File Button */}
@@ -157,7 +183,7 @@ export const Analyzer: React.FC<AnalyzerProps> = ({ onResult }) => {
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     placeholder={getPlaceholder()}
-                    className="w-full h-40 pt-12 pb-4 px-2 bg-transparent resize-none focus:outline-none text-lg text-slate-800 placeholder:text-slate-300 font-medium"
+                    className="w-full h-40 pt-16 pb-4 px-2 bg-transparent resize-none focus:outline-none text-lg text-slate-800 placeholder:text-slate-300 font-medium"
                     onDragEnter={handleDrag}
                     onDragLeave={handleDrag}
                     onDragOver={handleDrag}
