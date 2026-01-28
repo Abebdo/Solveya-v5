@@ -16,10 +16,10 @@ const safeHandle = (handler: Function) => (req: Request, env: any) =>
   handler(req, env).catch((err: any) => createResponse({ error: err.message }, 500));
 
 // Routes
-router.post('/api/analyze/message', safeHandle(handleMessageAnalysis));
-router.post('/api/analyze/url', safeHandle(handleUrlScan));
-router.post('/api/analyze/file', safeHandle(handleFileAnalysis));
-router.post('/api/intel/company', safeHandle(handleCompanyIntel));
+router.post('/api/analyze-message', safeHandle(handleMessageAnalysis));
+router.post('/api/analyze-url', safeHandle(handleUrlScan));
+router.post('/api/analyze-file', safeHandle(handleFileAnalysis));
+router.post('/api/analyze-company', safeHandle(handleCompanyIntel));
 router.post('/api/copilot/query', safeHandle(handleCoPilotQuery)); // New Co-Pilot Route
 router.get('/api/map/threats', safeHandle(handleThreatMap));
 router.get('/api/stream/telemetry', handleTelemetryStream); // WebSocket route
