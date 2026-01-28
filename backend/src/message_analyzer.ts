@@ -60,22 +60,38 @@ export async function handleMessageAnalysis(request: Request, env: any) {
     const iocs = extractIOCs(cleanText);
     const zeroDay = detectZeroDay(cleanText, 'text');
 
-    const triggers = [/urgent/i, /bank/i, /verify/i];
-    const heuristicScore = triggers.reduce((acc, t) => t.test(cleanText) ? acc + 20 : acc, 0) + zeroDay.riskScore;
+    const triggers = [
+      /urgent/i, /verify.*account/i, /bank/i, /suspended/i, /gift card/i,
+      /crypto/i, /wallet/i, /password/i, /social security/i, /irs/i, /immediate action/i
+    ];
+    const heuristicScore = triggers.reduce((acc, t) => t.test(cleanText) ? acc + 15 : acc, 0) + zeroDay.riskScore;
     
-    let aiData = { ai_risk: 0, intent: "unknown" };
+    let aiData = { ai_risk: 0, intent: "unknown", explanation: "No analysis performed." };
     let skippedAI = false;
 
     const forceSafeMode = limit.safeMode || bot.action === 'throttle';
 
     if (forceSafeMode || (heuristicScore === 0 && iocs.domains.length === 0 && cleanText.length < 50)) {
-        aiData = { ai_risk: 0, intent: "benign_chatter" };
+        aiData = { ai_risk: 0, intent: "benign_chatter", explanation: "Safe mode or low signal." };
         skippedAI = true;
     } else {
-        const systemPrompt = `Analyze message semantics. Output JSON: { "ai_risk": number, "intent": "string" }`;
+        const systemPrompt = `
+      You are Solveya, an advanced cybersecurity AI. Analyze the following message for threats.
+      Focus on: Phishing, Social Engineering, Urgency, Impersonation, and Financial Fraud.
+
+      Return a VALID JSON object with this exact schema:
+      {
+        "ai_risk": number (0-100),
+        "intent": string (e.g. "Phishing", "Fraud", "Benign"),
+        "flags": [{"id": number, "text": string, "severity": "low"|"warning"|"critical"}],
+        "keywords": string[],
+        "explanation": string (concise technical analysis)
+      }
+      Do not include markdown formatting. Just the JSON.
+    `;
         try {
             const aiRes = await queryAI(cleanText, systemPrompt, { apiKey: env.OPENAI_API_KEY, provider: env.AI_PROVIDER });
-            if(aiRes.ai_risk !== undefined) aiData = aiRes;
+            if(aiRes.ai_risk !== undefined) aiData = { ...aiData, ...aiRes };
         } catch(e) {}
     }
 

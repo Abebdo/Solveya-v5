@@ -1,5 +1,5 @@
 
-import { createResponse } from './src/utils/cors';
+import { createResponse } from './utils/cors';
 
 export interface AuthResult {
   isAuthenticated: boolean;

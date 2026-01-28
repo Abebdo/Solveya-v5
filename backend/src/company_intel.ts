@@ -13,6 +13,7 @@ import { getCacheKey, getFromCache, setInCache } from './utils/cache';
 import { SharedIntelligence } from './engine/shared_state';
 import { selectOptimalRegion } from './utils/load_balance';
 import { DDC } from './engine/ddc';
+import { dnsLookup, rdapLookup } from './utils/net';
 
 export async function handleCompanyIntel(request: Request, env: any) {
   const start = Date.now();
@@ -41,16 +42,67 @@ export async function handleCompanyIntel(request: Request, env: any) {
     const geo = getGeoIntel(target);
     const infra = getInfraIntel(target);
 
-    let heuristicScore = 0;
-    if(infra.dns_age_days < 30) heuristicScore += 40;
+    // Real Data Lookups (Migrated)
+    const targetDomain = domain || (name && name.includes('.') ? name : '');
+    let spf = "Unknown";
+    let dmarc = "Unknown";
 
-    let aiData = { ai_risk: 20, legitimacy: "unverified" };
+    if (targetDomain) {
+      const [rdap, txtRecords] = await Promise.all([
+        rdapLookup(targetDomain),
+        dnsLookup(targetDomain, 'TXT')
+      ]);
+
+      if (rdap) {
+        const data = rdap as any;
+        const createdDate = data?.events?.find((e: any) => e.eventAction === 'registration')?.eventDate;
+        if (createdDate) {
+            infra.dns_age_days = Math.floor((new Date().getTime() - new Date(createdDate).getTime()) / (1000 * 60 * 60 * 24));
+        }
+        const registrar = data?.entities?.[0]?.vcardArray?.[1]?.find((x: any) => x[0] === 'fn')?.[3];
+        if (registrar) infra.provider = registrar;
+      }
+
+      // SPF
+      const txtData = txtRecords.map((r: any) => r.data).join(' ');
+      spf = txtData.includes('v=spf1') ? "Pass" : "Missing";
+
+      // DMARC
+      try {
+        const dmarcRecords = await dnsLookup(`_dmarc.${targetDomain}`, 'TXT');
+        const dmarcData = dmarcRecords.map((r: any) => r.data).join(' ');
+        dmarc = dmarcData.includes('v=DMARC1') ? "Pass" : "Missing";
+      } catch {}
+    }
+
+    let heuristicScore = 0;
+    if(infra.dns_age_days < 90) heuristicScore += 40; // High Risk threshold from functions
+    if(spf === "Missing") heuristicScore += 20;
+    if(dmarc === "Missing") heuristicScore += 20;
+
+    let aiData = { ai_risk: 20, legitimacy: "unverified", explanation: "Pending analysis" };
     
     if (!limit.safeMode) {
-        const systemPrompt = `Analyze entity legitimacy. Output JSON: { "ai_risk": number, "legitimacy": "string" }`;
+        const systemPrompt = `
+      Analyze this company entity for legitimacy, specifically for content creators/influencers.
+      Name: ${name}
+      Domain: ${targetDomain}
+      Domain Age Days: ${infra.dns_age_days}
+      SPF/DMARC: ${spf}/${dmarc}
+
+      1. Determine Trust Score (0-100).
+      2. Identify "Fake Sponsor" flags.
+
+      Return JSON:
+      {
+        "ai_risk": number (0-100) (High risk = 100),
+        "legitimacy": "string" (e.g. "Verified", "Suspicious"),
+        "explanation": string
+      }
+    `;
         try {
             const aiRes = await queryAI(target, systemPrompt, { apiKey: env.OPENAI_API_KEY, provider: env.AI_PROVIDER });
-            if(aiRes.ai_risk !== undefined) aiData = aiRes;
+            if(aiRes.ai_risk !== undefined) aiData = { ...aiData, ...aiRes };
         } catch(e) {}
     }
 
@@ -82,7 +134,10 @@ export async function handleCompanyIntel(request: Request, env: any) {
         threat_intel: {
             geo,
             infrastructure: infra,
-            behavior: { anomalies: [] }, // Specific behavior logic could go here
+            behavior: { anomalies: [
+                ...(spf === 'Missing' ? ['SPF Missing'] : []),
+                ...(dmarc === 'Missing' ? ['DMARC Missing'] : [])
+            ] },
             cluster: { id: aiData.legitimacy, confidence: 0.7, intent: "Business Verification" },
             correlation,
             ioc: iocs,
