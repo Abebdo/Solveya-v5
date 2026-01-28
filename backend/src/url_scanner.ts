@@ -17,6 +17,7 @@ import { checkFirewall } from './utils/firewall';
 import { analyzeDNS } from './utils/dns_guard';
 import { selectOptimalRegion } from './utils/load_balance';
 import { DDC } from './engine/ddc';
+import { dnsLookup, rdapLookup } from './utils/net';
 
 export async function handleUrlScan(request: Request, env: any) {
   const start = Date.now();
@@ -48,17 +49,69 @@ export async function handleUrlScan(request: Request, env: any) {
     let hostname = cleanUrl;
     try { hostname = new URL(cleanUrl).hostname; } catch(e) {}
 
+    // Real Redirect Tracing
+    let targetUrl = cleanUrl;
+    if (!targetUrl.startsWith('http')) targetUrl = 'https://' + targetUrl;
+
+    const redirects: any[] = [];
+    let finalUrl = targetUrl;
+    let finalDomain = hostname;
+
+    try {
+      let currentUrl = targetUrl;
+      let hops = 0;
+      while (hops < 5) {
+        const res = await fetch(currentUrl, { method: 'HEAD', redirect: 'manual' });
+        const location = res.headers.get('location');
+        const server = res.headers.get('server') || "Unknown";
+
+        redirects.push({
+          url: currentUrl,
+          status: res.status,
+          server: server
+        });
+
+        if (location) {
+            try {
+                currentUrl = new URL(location, currentUrl).toString();
+            } catch { break; }
+            hops++;
+        } else {
+            break;
+        }
+      }
+      if (redirects.length > 0) {
+          finalUrl = redirects[redirects.length - 1].url;
+          finalDomain = new URL(finalUrl).hostname;
+      }
+    } catch (e) {
+      console.warn("Trace failed", e);
+    }
+
+    // Network Intelligence (Real)
+    const [dnsRecords, rdapData] = await Promise.all([
+      dnsLookup(finalDomain, 'A'),
+      rdapLookup(finalDomain)
+    ]);
+
     const iocs = extractIOCs(cleanUrl); 
-    const geo = getGeoIntel(hostname);
-    const infra = getInfraIntel(hostname);
-    const dnsRep = analyzeDNS(hostname);
+    const geo = getGeoIntel(finalDomain);
+    const infra = getInfraIntel(finalDomain);
+    const dnsRep = analyzeDNS(finalDomain);
     const zeroDay = detectZeroDay(cleanUrl, 'url');
 
-    const redirects = [
-        { url: cleanUrl, status: 301, server: "nginx" },
-        { url: `https://${hostname}/auth/login`, status: 200, server: "Apache/2.4" }
-    ];
-    
+    // Overlay Real Data on Infra Intel
+    if (rdapData) {
+        const data = rdapData as any;
+        const createdDate = data?.events?.find((e: any) => e.eventAction === 'registration')?.eventDate;
+        if (createdDate) {
+            const daysOld = Math.floor((new Date().getTime() - new Date(createdDate).getTime()) / (1000 * 60 * 60 * 24));
+            infra.dns_age_days = daysOld;
+        }
+        const registrar = data?.entities?.[0]?.vcardArray?.[1]?.find((x: any) => x[0] === 'fn')?.[3];
+        if (registrar) infra.provider = registrar;
+    }
+
     // Anomaly Aggregation
     const anomalies = [
         ...(hostname.includes('xn--') ? ["Punycode Domain"] : []), 

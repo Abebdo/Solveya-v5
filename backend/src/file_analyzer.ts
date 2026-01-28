@@ -14,6 +14,7 @@ import { getCacheKey, getFromCache, setInCache } from './utils/cache';
 import { SharedIntelligence } from './engine/shared_state';
 import { selectOptimalRegion } from './utils/load_balance';
 import { DDC } from './engine/ddc';
+import { calculateHash } from './utils/hash';
 
 function getEntropy(uint8: Uint8Array) {
     const freq = new Array(256).fill(0);
@@ -45,15 +46,41 @@ export async function handleFileAnalysis(request: Request, env: any) {
     const buffer = await file.arrayBuffer();
     const uint8 = new Uint8Array(buffer);
     
-    const previewHash = await getCacheKey({ name: file.name, size: file.size, header: uint8.slice(0, 100) });
-    const cachedResult = getFromCache<any>(previewHash);
+    const hash = await calculateHash(buffer);
+    const cacheKey = await getCacheKey({ hash });
+    const cachedResult = getFromCache<any>(cacheKey);
     if (cachedResult) {
         SharedIntelligence.incrementSavedCalls();
         return createResponse({ ...cachedResult, cached: true });
     }
 
     const entropy = getEntropy(uint8);
-    const iocs = extractIOCs(file.name); // Usually extract strings here in real app
+
+    // Real String Extraction
+    let strings: string[] = [];
+    let currentStr = "";
+    const scanLimit = Math.min(uint8.length, 1024 * 1024);
+
+    for (let i = 0; i < scanLimit; i++) {
+      const char = uint8[i];
+      if ((char >= 32 && char <= 126)) { // Printable ASCII
+        currentStr += String.fromCharCode(char);
+      } else {
+        if (currentStr.length > 4) strings.push(currentStr);
+        currentStr = "";
+      }
+    }
+
+    const interestingPatterns = [
+      "http", "https", ".com", ".net", ".exe", ".dll",
+      "CreateProcess", "ShellExecute", "eval", "base64",
+      "android.permission", "cmd.exe", "powershell"
+    ];
+    const foundStrings = strings.filter(s => interestingPatterns.some(p => s.toLowerCase().includes(p)));
+
+    // Extract IOCs from found strings
+    const contentText = foundStrings.join(' ');
+    const iocs = extractIOCs(file.name + ' ' + contentText);
     
     const zeroDay = detectZeroDay(file.name, 'metadata');
 
@@ -102,12 +129,16 @@ export async function handleFileAnalysis(request: Request, env: any) {
             filename: file.name, 
             size: file.size, 
             type: file.type,
+            hash,
             region: routing.selected 
         },
         threat_intel: {
             geo: getGeoIntel("local"),
             infrastructure: { provider: "Local Upload", entropy: entropy.toFixed(2) },
-            behavior: { anomalies },
+            behavior: {
+                anomalies,
+                strings: foundStrings.slice(0, 20) // Top interesting strings
+            },
             cluster: { id: campaign.id, confidence: campaign.confidence, intent: aiData.intent },
             correlation,
             ioc: iocs,
@@ -118,7 +149,7 @@ export async function handleFileAnalysis(request: Request, env: any) {
         final: final
     };
 
-    setInCache(previewHash, response, 60, env);
+    setInCache(cacheKey, response, 60, env);
 
     logAnalysis(request, {
         module: "file_analyzer",

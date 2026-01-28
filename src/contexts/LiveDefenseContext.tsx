@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { getSecurityHeaders } from '../utils/security';
+import { API_BASE } from '../config';
 
 export interface LiveEvent {
   type: string;
@@ -37,9 +38,16 @@ export const LiveDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }, 500);
 
     const connect = async () => {
-      const url = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/api/stream/telemetry`;
+      let wsUrl = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/api/stream/telemetry`;
+
+      if (API_BASE) {
+          const isSecure = API_BASE.startsWith('https');
+          const host = API_BASE.replace(/^https?:\/\//, '');
+          wsUrl = `${isSecure ? 'wss' : 'ws'}://${host}/api/stream/telemetry`;
+      }
+
       try {
-        ws = new WebSocket(url);
+        ws = new WebSocket(wsUrl);
         ws.onopen = async () => {
             setStatus('connected');
             const headers = await getSecurityHeaders();

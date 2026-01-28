@@ -6,6 +6,7 @@ import {
 import { Button } from './ui/Button';
 import { getSecurityHeaders } from '../utils/security';
 import { NormalizedResponse } from '../types';
+import { API_BASE } from '../config';
 
 interface AnalyzerProps {
   onResult: (res: NormalizedResponse) => void;
@@ -67,15 +68,15 @@ export const Analyzer: React.FC<AnalyzerProps> = ({ onResult }) => {
     setLoading(true);
     try {
         const headers = await getSecurityHeaders();
-        let endpoint = '/api/analyze/message';
+        let endpoint = `${API_BASE}/api/analyze/message`;
         let body: any = {};
 
         if (mode === 'url') {
-            endpoint = '/api/analyze/url';
+            endpoint = `${API_BASE}/api/analyze/url`;
             body = { url: input };
         } else if (mode === 'file') {
             if (!file) throw new Error("No file selected");
-            endpoint = '/api/analyze/file';
+            endpoint = `${API_BASE}/api/analyze/file`;
             const formData = new FormData();
             formData.append('file', file);
             const res = await fetch(endpoint, { method: 'POST', headers: { ...headers }, body: formData });
@@ -84,7 +85,7 @@ export const Analyzer: React.FC<AnalyzerProps> = ({ onResult }) => {
             setLoading(false);
             return;
         } else if (mode === 'company') {
-            endpoint = '/api/intel/company';
+            endpoint = `${API_BASE}/api/intel/company`;
             body = { name: input, domain: input.includes('.') ? input : '' };
         } else {
             body = { text: input };

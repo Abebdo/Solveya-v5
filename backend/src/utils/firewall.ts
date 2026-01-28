@@ -24,7 +24,10 @@ export function checkFirewall(request: Request, env: any): FirewallResult {
   }
 
   // 3. Known Attack Signatures (SQLi/XSS in Headers)
-  const allHeaders = [...request.headers.entries()].map(x => x.join(' ')).join(' ');
+  const allHeadersArr: string[] = [];
+  request.headers.forEach((v, k) => allHeadersArr.push(k + ' ' + v));
+  const allHeaders = allHeadersArr.join(' ');
+
   if (allHeaders.match(/(union\s+select|eval\(|javascript:|<script)/i)) {
       return { allowed: false, blockType: 'attack_sig' };
   }
